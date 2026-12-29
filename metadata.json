@@ -1,0 +1,6 @@
+{
+  "name": "FindBack SL",
+  "description": "Privacy-first Lost and Found National Identity Card recovery platform prototype for Sri Lanka with multilingual interface, OCR, voice input, and controlled handover coordination.",
+  "requestFramePermissions": ["microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

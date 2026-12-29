@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-deep-indigo: #24265B;
+  --color-royal-indigo: #41468B;
+  --color-coral: #F08075;
+  --color-coral-hover: #E56B60;
+  --color-soft-lavender: #F4F3FA;
+  --color-main-text: #171A35;
+  --color-muted-text: #74758C;
+  --color-hairline: #E6E4F0;
+  --color-success: #2E936A;
+  --color-warning: #E8A34A;
+  --color-danger: #D9535D;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Tamil", "Noto Sans Sinhala", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --surface-canvas: #F4F3FA;
+  --surface-card: #FFFFFF;
+  --surface-muted: #ECEAF6;
+  --ink-primary: #171A35;
+  --ink-muted: #5C5E78;
+  --border-subtle: #E6E4F0;
+}
+
+.dark {
+  color-scheme: dark;
+  --surface-canvas: #0F1124;
+  --surface-card: #171A35;
+  --surface-muted: #21254A;
+  --ink-primary: #F2F3FC;
+  --ink-muted: #A6A9C7;
+  --border-subtle: #2D3260;
+}
+
+html {
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+}
+
+html[data-text-size="large"] {
+  font-size: 112.5%;
+}
+
+html[data-text-size="xlarge"] {
+  font-size: 125%;
+}
+
+html[data-high-contrast="true"] {
+  --border-subtle: #171A35;
+}
+
+html.dark[data-high-contrast="true"] {
+  --border-subtle: #F2F3FC;
+}
+
+html[data-high-contrast="true"] body {
+  --ink-muted: #171A35;
+}
+
+html.dark[data-high-contrast="true"] body {
+  --ink-muted: #FFFFFF;
+}
+
+body {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Smooth reduced motion respect */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Custom thin scrollbars for workspace sidebar and panels */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(116, 117, 140, 0.35);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(116, 117, 140, 0.55);
+}
+
+/* Clean focus rings for keyboard accessibility */
+:focus-visible {
+  outline: 2px solid #F08075;
+  outline-offset: 2px;
+}
