@@ -446,7 +446,7 @@ import { desc, inArray } from "drizzle-orm";
 
 // src/db/index.ts
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import pg from "pg";
 
 // src/db/schema.ts
 var schema_exports = {};
@@ -571,6 +571,7 @@ var claimsRelations = relations(claims, ({ one }) => ({
 }));
 
 // src/db/index.ts
+var { Pool } = pg;
 var createPool = () => {
   if (!global._postgresPool) {
     const port = process.env["SQL_PORT"] ? Number(process.env["SQL_PORT"]) : void 0;
@@ -5412,8 +5413,12 @@ app.use("/api", (err, _req, res, _next) => {
 async function startServer() {
   getDb();
   const isProd = process.env.NODE_ENV === "production";
-  if (!isProd) {
-    const { createServer: createViteServer } = await import("vite");
+  if (!isProd && !process.env.VERCEL) {
+    const vitePkg = "vite";
+    const { createServer: createViteServer } = await import(
+      /* @vite-ignore */
+      vitePkg
+    );
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"

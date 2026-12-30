@@ -1189,9 +1189,16 @@ function LoginPage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setError(data.error || 'Unable to sign in.');
+      const rawText = await resp.text();
+      let data: { error?: string; token?: string; user?: AuthUser } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setError(`Server returned an unexpected error (HTTP ${resp.status}). Please check Vercel function logs.`);
+        return;
+      }
+      if (!resp.ok || !data.token || !data.user) {
+        setError(data.error || `Unable to sign in (HTTP ${resp.status}).`);
         return;
       }
       onAuthSuccess(data.token, data.user);
@@ -1382,9 +1389,16 @@ function RegisterPage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fullName, email, password, websiteLang: lang }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setError(data.error || 'Could not create account.');
+      const rawText = await resp.text();
+      let data: { error?: string; token?: string; user?: AuthUser } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setError(`Server returned an unexpected error (HTTP ${resp.status}). Please check Vercel function logs.`);
+        return;
+      }
+      if (!resp.ok || !data.token || !data.user) {
+        setError(data.error || `Could not create account (HTTP ${resp.status}).`);
         return;
       }
       onAuthSuccess(data.token, data.user);
