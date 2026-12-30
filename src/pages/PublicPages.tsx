@@ -21,7 +21,7 @@ import { type ChangeEvent } from 'react';
 import type { TranslationDict } from '../i18n/en';
 import type { PublicRoute } from '../components/PublicLayout';
 import { SRI_LANKA_DISTRICTS, type AuthUser, type WebsiteLang } from '../types';
-import { authFetch, signInWithGoogle } from '../lib/firebase.ts';
+import { formatFirebaseAuthError, signInWithGoogle } from '../lib/firebase.ts';
 
 interface PublicPagesProps {
   route: PublicRoute;
@@ -1206,16 +1206,31 @@ function LoginPage({
     setError('');
     setLoading(true);
     try {
-      await signInWithGoogle();
-      const resp = await authFetch('/api/auth/firebase-sync', { method: 'POST' });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setError(data.error || 'Unable to sign in with Google.');
+      const cred = await signInWithGoogle();
+      const idToken = await cred.user.getIdToken();
+      const resp = await fetch('/api/auth/firebase-sync', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      const rawText = await resp.text();
+      let data: { error?: string; token?: string; user?: AuthUser } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setError(`Server returned an unexpected response (HTTP ${resp.status}) while completing Google Sign-In.`);
+        return;
+      }
+      if (!resp.ok || !data.token || !data.user) {
+        setError(data.error || `Unable to complete Google Sign-In (HTTP ${resp.status}).`);
         return;
       }
       onAuthSuccess(data.token, data.user);
-    } catch {
-      setError('Google sign-in was cancelled or could not be completed.');
+    } catch (err) {
+      console.error('Google Sign-In error:', err);
+      setError(formatFirebaseAuthError(err));
     } finally {
       setLoading(false);
     }

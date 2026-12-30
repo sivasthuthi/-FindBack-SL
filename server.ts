@@ -1019,7 +1019,7 @@ app.post('/api/auth/firebase-sync', requireFirebaseAuth, async (req: FirebaseAut
     await getOrCreateUser(uid, email, displayName);
 
     const db = getDb();
-    let user = db.users.find((u) => u.id === uid || u.email.toLowerCase() === email);
+    let user = db.users.find((u) => u.role === 'user' && (u.id === uid || u.email.toLowerCase() === email));
     if (!user) {
       user = {
         id: uid,
