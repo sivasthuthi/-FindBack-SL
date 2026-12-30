@@ -37,6 +37,8 @@ import {
   addTrackingEvent,
   detectDuplicateFound,
   detectDuplicateLost,
+  ensureDbHydrated,
+  flushPostgresPersist,
   getDb,
   getReportExpiryDays,
   isSmtpConfigured,
@@ -50,6 +52,8 @@ import {
   SRI_LANKA_DISTRICTS,
   toPublicUser,
 } from './server/store.ts';
+import { getLostReportsForFirebaseUid, getOrCreateUser } from './src/db/users.ts';
+import { requireAuth as requireFirebaseAuth, type AuthRequest as FirebaseAuthRequest } from './src/middleware/auth.ts';
 import type {
   ClaimRecord,
   ClaimStatus,
@@ -83,6 +87,21 @@ app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
+});
+
+// Lazy Cloud SQL PostgreSQL hydration on incoming API requests (no eager startup probe)
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') {
+    next();
+    return;
+  }
+  try {
+    await ensureDbHydrated();
+    next();
+  } catch (error) {
+    console.error('Database hydration failed:', error);
+    res.status(500).json({ error: 'Database query failed. Please try again later.' });
+  }
 });
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -984,6 +1003,76 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
   res.json({ user: toPublicUser(req.currentUser!) });
+});
+
+// Firebase Google Sign-In verification + atomic Cloud SQL user sync
+app.post('/api/auth/firebase-sync', requireFirebaseAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = (req.user!.email || '').trim().toLowerCase();
+    const displayName = sanitizeText(req.user!.name || email.split('@')[0] || 'Member', 100);
+    if (!email) {
+      res.status(400).json({ error: 'Google account did not provide an email address.' });
+      return;
+    }
+
+    await getOrCreateUser(uid, email, displayName);
+
+    const db = getDb();
+    let user = db.users.find((u) => u.id === uid || u.email.toLowerCase() === email);
+    if (!user) {
+      user = {
+        id: uid,
+        fullName: displayName,
+        email,
+        passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+        role: 'user',
+        createdAt: new Date().toISOString(),
+        closureRequested: false,
+        preferences: {
+          websiteLang: 'en',
+          communicationLang: 'English',
+          theme: 'light',
+          textSize: 'normal',
+          highContrast: false,
+          simpleLanguageMode: false,
+          inAppNotifications: true,
+          emailNotifications: true,
+        },
+      };
+      db.users.push(user);
+    }
+    const session = createSession(user.id, 'user');
+    addAuditLog({
+      actorId: user.id,
+      actorRole: 'user',
+      action: 'USER_LOGIN_GOOGLE',
+      detail: 'User signed in via Google authentication.',
+    });
+    saveDb();
+    await flushPostgresPersist();
+
+    res.json({ token: session.token, user: toPublicUser(user) });
+  } catch (error) {
+    console.error('Firebase user sync failed:', error);
+    const message = error instanceof Error ? error.message : 'Unable to complete sign in.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get('/api/cloud/me', requireFirebaseAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const name = typeof req.user!.name === 'string' ? req.user!.name : '';
+    const dbUser = await getOrCreateUser(uid, email, name);
+    const reports = await getLostReportsForFirebaseUid(uid);
+    res.json({ user: { uid: dbUser.uid, email: dbUser.email, fullName: dbUser.fullName }, lostReports: reports });
+  } catch (error) {
+    console.error('Failed to fetch user cloud records:', error);
+    const message = error instanceof Error ? error.message : 'Failed to fetch records.';
+    res.status(500).json({ error: message });
+  }
 });
 
 app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
@@ -4147,7 +4236,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export { app };
+export default app;
+
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { isSqlConfigured, loadStoreFromPostgres, persistStoreToPostgres } from '../src/db/sync.ts';
 import { hashPassword, maskEmail, normalizeNic } from './security.ts';
 import type {
   AdminNotificationItem,
@@ -440,29 +441,101 @@ function createSeedDatabase(): StoreDatabase {
 }
 
 let cachedDb: StoreDatabase | null = null;
+let sqlHydrated = false;
+let hydrationPromise: Promise<StoreDatabase> | null = null;
+let persistQueued = false;
+let persistInFlight: Promise<void> | null = null;
 
-export function getDb(): StoreDatabase {
-  if (cachedDb) return cachedDb;
+function ensureDefaults(store: StoreDatabase): StoreDatabase {
+  if (!store.adminNotifications) store.adminNotifications = [];
+  if (!store.adminPasswordResets) store.adminPasswordResets = [];
+  if (!store.appSettings) store.appSettings = { reportExpiryDays: REPORT_VALIDITY_DAYS };
+  return store;
+}
+
+function writeDiskMirror(store: StoreDatabase): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+  const tmpPath = `${STORE_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmpPath, STORE_PATH);
+}
+
+function loadLocalOrSeed(): StoreDatabase {
   if (fs.existsSync(STORE_PATH)) {
     try {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
-      cachedDb = JSON.parse(raw) as StoreDatabase;
-      if (!cachedDb.adminNotifications) cachedDb.adminNotifications = [];
-      if (!cachedDb.adminPasswordResets) cachedDb.adminPasswordResets = [];
-      if (!cachedDb.appSettings) cachedDb.appSettings = { reportExpiryDays: REPORT_VALIDITY_DAYS };
-      return cachedDb;
+      return ensureDefaults(JSON.parse(raw) as StoreDatabase);
     } catch {
       // Fallback to fresh seed if corrupted
     }
   }
-  cachedDb = createSeedDatabase();
-  cachedDb.adminNotifications = [];
-  cachedDb.adminPasswordResets = [];
-  cachedDb.appSettings = { reportExpiryDays: REPORT_VALIDITY_DAYS };
-  saveDb();
+  const seeded = ensureDefaults(createSeedDatabase());
+  writeDiskMirror(seeded);
+  return seeded;
+}
+
+export async function ensureDbHydrated(): Promise<StoreDatabase> {
+  if (!isSqlConfigured()) {
+    return getDb();
+  }
+  if (sqlHydrated && cachedDb) {
+    return cachedDb;
+  }
+  if (!hydrationPromise) {
+    hydrationPromise = (async () => {
+      const remote = await loadStoreFromPostgres();
+      if (remote) {
+        cachedDb = ensureDefaults(remote);
+        writeDiskMirror(cachedDb);
+        sqlHydrated = true;
+        return cachedDb;
+      }
+      const initial = loadLocalOrSeed();
+      await persistStoreToPostgres(initial);
+      cachedDb = initial;
+      sqlHydrated = true;
+      return cachedDb;
+    })().catch((err) => {
+      hydrationPromise = null;
+      throw err;
+    });
+  }
+  return hydrationPromise;
+}
+
+function schedulePostgresPersist(): void {
+  if (!isSqlConfigured() || !sqlHydrated || !cachedDb) return;
+  if (persistInFlight) {
+    persistQueued = true;
+    return;
+  }
+  const snapshot = cachedDb;
+  persistInFlight = persistStoreToPostgres(snapshot)
+    .catch((err) => {
+      console.error('Background PostgreSQL persistence failed:', err);
+    })
+    .finally(() => {
+      persistInFlight = null;
+      if (persistQueued) {
+        persistQueued = false;
+        schedulePostgresPersist();
+      }
+    });
+}
+
+export async function flushPostgresPersist(): Promise<void> {
+  if (!isSqlConfigured() || !sqlHydrated || !cachedDb) return;
+  if (persistInFlight) {
+    await persistInFlight;
+  }
+  await persistStoreToPostgres(cachedDb);
+}
+
+export function getDb(): StoreDatabase {
+  if (cachedDb) return cachedDb;
+  cachedDb = loadLocalOrSeed();
   return cachedDb;
 }
 
@@ -496,12 +569,8 @@ export function addAdminNotification(
 
 export function saveDb(): void {
   if (!cachedDb) return;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(cachedDb, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  writeDiskMirror(cachedDb);
+  schedulePostgresPersist();
 }
 
 export function addAuditLog(entry: Omit<AuditLogItem, 'id' | 'createdAt'>): void {
