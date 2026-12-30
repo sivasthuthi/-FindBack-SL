@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { isSqlConfigured, loadStoreFromPostgres, persistStoreToPostgres } from '../src/db/sync.ts';
 import { hashPassword, maskEmail, normalizeNic } from './security.ts';
@@ -19,7 +20,9 @@ import type {
   UserRecord,
 } from './types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'findback-data')
+  : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'findback-store.json');
 
 export const REPORT_VALIDITY_DAYS = Math.max(
@@ -454,12 +457,20 @@ function ensureDefaults(store: StoreDatabase): StoreDatabase {
 }
 
 function writeDiskMirror(store: StoreDatabase): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch (err) {
+    if (process.env.VERCEL) {
+      console.warn('Skipping local disk mirror on serverless runtime:', err);
+      return;
+    }
+    throw err;
   }
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
 }
 
 function loadLocalOrSeed(): StoreDatabase {

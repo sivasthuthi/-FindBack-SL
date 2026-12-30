@@ -3,7 +3,6 @@ import crypto from 'crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { runNicOcrWithGemini, translateWithGemini } from './server/gemini.ts';
 import {
   checkAdminLockout,
@@ -4209,11 +4208,18 @@ app.patch('/api/admin/suspicious/:id', requireAdmin, (req: AuthedRequest, res) =
 // VITE MIDDLEWARE (DEV) OR STATIC DIST (PROD)
 // ============================================================
 
+// Ensure API errors always return JSON instead of HTML stack pages
+app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('Unhandled API error:', err);
+  res.status(500).json({ error: 'Internal server error. Please try again.' });
+});
+
 async function startServer() {
   getDb(); // Initialize & seed once
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

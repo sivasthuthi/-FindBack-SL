@@ -1,12 +1,17 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { UserRole } from './types.ts';
 
-export const PRIVATE_UPLOADS_DIR = path.resolve(process.cwd(), 'private_uploads');
+export const PRIVATE_UPLOADS_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'findback-private-uploads')
+  : path.resolve(process.cwd(), 'private_uploads');
 
-if (!fs.existsSync(PRIVATE_UPLOADS_DIR)) {
-  fs.mkdirSync(PRIVATE_UPLOADS_DIR, { recursive: true });
+function ensurePrivateUploadsDir(): void {
+  if (!fs.existsSync(PRIVATE_UPLOADS_DIR)) {
+    fs.mkdirSync(PRIVATE_UPLOADS_DIR, { recursive: true });
+  }
 }
 
 export function hashPassword(password: string): string {
@@ -259,6 +264,7 @@ export function validateAndSaveImage(dataUrlOrBase64: string): {
     return { ok: false, error: 'Invalid upload storage path.' };
   }
 
+  ensurePrivateUploadsDir();
   fs.writeFileSync(resolvedPath, buffer);
   return {
     ok: true,
